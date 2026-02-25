@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Tetris AI Mobile</title>
+    <link rel="manifest" href="manifest.json">
+    <style>
+        :root { --bg-color: #16161d; --accent: #0dc2ff; }
+        body { 
+            background: var(--bg-color); color: #fff; font-family: -apple-system, sans-serif;
+            display: flex; flex-direction: column; align-items: center; 
+            margin: 0; padding: 0; touch-action: none; overflow: hidden; 
+            height: 100vh; width: 100vw;
+        }
+
+        /* --- UI COMPONENTS --- */
+        .header { 
+            display: flex; width: 100%; justify-content: space-around; 
+            padding: calc(env(safe-area-inset-top) + 10px) 0 10px 0;
+            background: rgba(32, 32, 40, 0.9); border-bottom: 2px solid #333; 
+            z-index: 5; align-items: center; backdrop-filter: blur(10px);
+        }
+        .mini-box { text-align: center; position: relative; }
+        .mini-label { font-size: 10px; color: #888; text-transform: uppercase; }
+        .mini-val { font-size: 18px; font-weight: bold; color: var(--accent); }
+        
+        #combo-badge {
+            position: absolute; top: -12px; right: -25px;
+            background: #ff4444; color: #fff; font-size: 10px;
+            padding: 2px 6px; border-radius: 10px; display: none;
+            animation: pop 0.3s ease-out;
+        }
+
+        canvas#tetris { background: #000; border: 2px solid #444; box-shadow: 0 0 20px rgba(0,0,0,0.5); }
+
+        /* --- MENUS & OVERLAYS --- */
+        .overlay { 
+            position: fixed; inset: 0; background: rgba(0,0,0,0.98); 
+            z-index: 100; display: flex; flex-direction: column; 
+            align-items: center; justify-content: center; 
+        }
+        .menu-hidden { display: none !important; }
+        
+        button { 
+            padding: 15px 40px; font-size: 18px; border: none; border-radius: 12px; 
+            font-weight: bold; margin: 8px; width: 260px; cursor: pointer; transition: 0.1s;
+        }
+        button:active { transform: scale(0.95); }
+        .primary-btn { background: var(--accent); color: #000; }
+        .secondary-btn { background: #333; color: #fff; }
+        .continue-btn { background: #0DFF72; color: #000; }
+        .danger-btn { background: #ff4444; color: #fff; font-size: 14px; margin-bottom: 20px; }
+        .pause-btn { width: auto; padding: 8px 15px; font-size: 12px; margin: 0; background: #444; }
+
+        /* --- SETTINGS --- */
+        .setting-row { display: flex; width: 85%; justify-content: space-between; align-items: center; margin: 8px 0; background: rgba(255,255,255,0.05); padding: 12px; border-radius: 10px; }
+        .toggle { width: 45px; height: 24px; background: #555; border-radius: 15px; position: relative; }
+        .toggle.on { background: var(--accent); }
+        .toggle::before { content: ''; position: absolute; width: 20px; height: 20px; background: #fff; border-radius: 50%; top: 2px; left: 2px; transition: 0.2s; }
+        .toggle.on::before { left: 23px; }
+        .sound-slot { background: rgba(255,255,255,0.05); padding: 8px; border-radius: 8px; margin: 4px 0; width: 85%; font-size: 10px; }
+        .sound-slot label { display: block; margin-bottom: 4px; color: var(--accent); font-weight: bold; }
+        #settings-menu { overflow-y: auto; padding-top: 50px; justify-content: flex-start; }
+
+        /* --- GAME OVER --- */
+        #game-over-overlay { background: rgba(20, 0, 0, 0.95); backdrop-filter: blur(10px); }
+        .final-score { font-size: 48px; font-weight: 900; color: #fff; margin: 15px 0; text-shadow: 0 0 15px var(--accent); }
+
+        #hard-drop-btn {
+            position: absolute; bottom: 30px; right: 20px;
+            width: 70px; height: 70px; background: rgba(13, 194, 255, 0.2);
+            border: 2px solid var(--accent); border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 24px; color: var(--accent); z-index: 10;
+        }
+
+        @keyframes pop { 0% { transform: scale(0); } 100% { transform: scale(1); } }
+    </style>
+</head>
+<body>
+
+<div id="main-menu" class="overlay">
+    <h1 style="color: var(--accent); margin-bottom: 5px;">TETRIS AI</h1>
+    <div id="hs-display" style="color: #ffe138; margin-bottom: 25px; font-size: 14px;">TOP SCORE: 0</div>
+    <button id="continue-btn" class="continue-btn menu-hidden" onclick="loadGame()">CONTINUE</button>
+    <button class="primary-btn" onclick="startNewGame()">NEW GAME</button>
+    <button class="secondary-btn" onclick="openSettings()">SETTINGS</button>
+</div>
+
+<div id="pause-menu" class="overlay menu-hidden">
+    <h1 style="color: #ffe138;">PAUSED</h1>
+    <button class="primary-btn" onclick="resumeGame()">RESUME</button>
+    <button class="secondary-btn" onclick="saveAndExit()">SAVE & EXIT</button>
+</div>
+
+<div id="game-over-overlay" class="overlay menu-hidden">
+    <h2 style="color: #ff4444; margin: 0;">GAME OVER</h2>
+    <div class="final-score" id="final-score-val">0</div>
+    <button class="primary-btn" onclick="closeGameOver()">BACK TO MENU</button>
+</div>
+
+<div id="settings-menu" class="overlay menu-hidden">
+    <h2 style="color: var(--accent);">SETTINGS</h2>
+    <button class="danger-btn" onclick="clearAllData()">CLEAR SAVE & HIGH SCORE</button>
+    <div class="setting-row" onclick="toggleOption('vibration')"><span>Vibration</span><div id="vibration-toggle" class="toggle on"></div></div>
+    <div class="setting-row" onclick="toggleOption('muted')"><span>Mute All</span><div id="muted-toggle" class="toggle"></div></div>
+    <div class="setting-row" onclick="toggleOption('ghost')"><span>Ghost Piece</span><div id="ghost-toggle" class="toggle on"></div></div>
+    <div class="sound-slot"><label>Line Clear Sound (.mp3)</label><input type="file" accept="audio/*" onchange="loadAudio(event, 'clear')"></div>
+    <div class="sound-slot"><label>Game Over Sound (.mp3)</label><input type="file" accept="audio/*" onchange="loadAudio(event, 'over')"></div>
+    <div class="sound-slot"><label>Music (.mp3)</label><input type="file" accept="audio/*" onchange="loadAudio(event, 'music')"></div>
+    <button class="secondary-btn" onclick="closeSettings()" style="margin-top: 20px;">BACK</button>
+</div>
+
+<div class="header">
+    <div class="mini-box"><div class="mini-label">Score</div><div id="score" class="mini-val">0</div><div id="combo-badge">x2 COMBO</div></div>
+    <button class="pause-btn" onclick="pauseGame()">PAUSE</button>
+    <div class="mini-box"><div class="mini-label">Next</div><canvas id="next" width="40" height="40"></canvas></div>
+</div>
+
+<div style="flex:1; display:flex; align-items:center; justify-content:center; width:100%; position:relative;">
+    <canvas id="tetris" width="240" height="400"></canvas>
+    <div id="hard-drop-btn" onclick="hardDrop()">↓</div>
+</div>
+
+<script>
+    const canvas = document.getElementById('tetris');
+    const context = canvas.getContext('2d');
+    const nextCtx = document.getElementById('next').getContext('2d');
+    const colors = [null, '#FF0D72', '#0DC2FF', '#0DFF72', '#F538FF', '#FF8E0D', '#FFE138', '#3877FF'];
+
+    let arena = Array.from({length: 20}, () => new Array(12).fill(0));
+    let player = { pos: {x: 0, y: 0}, matrix: null, score: 0 };
+    let nextPiece = null, combo = 0, gameOver = true, paused = false, dropCounter = 0, lastTime = 0, requestId = null;
+    let options = { vibration: true, muted: false, ghost: true };
+    let customAudio = { clear: null, over: null, music: new Audio() };
+
+    // --- SAVE & EXIT FIX ---
+    function autoSave() {
+        if (!gameOver) {
+            localStorage.setItem('tetrisSaveAI', JSON.stringify({ arena, player, nextPiece, combo }));
+        }
+    }
+    setInterval(autoSave, 60000);
+
+    function saveAndExit() {
+        autoSave();
+        gameOver = true;
+        paused = false;
+        cancelAnimationFrame(requestId); // Stop the game loop
+        customAudio.music.pause();
+        
+        document.getElementById('pause-menu').classList.add('menu-hidden');
+        document.getElementById('main-menu').classList.remove('menu-hidden');
+        refreshMenu();
+    }
+
+    function loadGame() {
+        const data = JSON.parse(localStorage.getItem('tetrisSaveAI'));
+        if (data) {
+            arena = data.arena; player = data.player; nextPiece = data.nextPiece; combo = data.combo;
+            gameOver = false; paused = false;
+            document.getElementById('main-menu').classList.add('menu-hidden');
+            if(!options.muted && customAudio.music.src) customAudio.music.play();
+            updateScore(); drawNext(); lastTime = performance.now();
+            update();
+        }
+    }
+
+    // --- ENGINE ---
+    function createPiece(type) {
+        if (type === 'I') return [[0,1,0,0],[0,1,0,0],[0,1,0,0],[0,1,0,0]];
+        if (type === 'L') return [[0,2,0],[0,2,0],[0,2,2]];
+        if (type === 'J') return [[0,3,0],[0,3,0],[3,3,0]];
+        if (type === 'O') return [[4,4],[4,4]];
+        if (type === 'Z') return [[5,5,0],[0,5,5],[0,0,0]];
+        if (type === 'S') return [[0,6,6],[6,6,0],[0,0,0]];
+        if (type === 'T') return [[0,7,0],[7,7,7],[0,0,0]];
+    }
+
+    function draw() {
+        context.fillStyle = '#000';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        drawMatrix(arena, {x: 0, y: 0}, context);
+        if(options.ghost && player.matrix) drawGhost();
+        if(player.matrix) drawMatrix(player.matrix, player.pos, context);
+    }
+
+    function drawMatrix(matrix, offset, ctx) {
+        matrix.forEach((row, y) => {
+            row.forEach((val, x) => {
+                if (val !== 0) {
+                    ctx.fillStyle = colors[val];
+                    ctx.fillRect(x + offset.x, y + offset.y, 1, 1);
+                }
+            });
+        });
+    }
+
+    function drawGhost() {
+        const ghost = { pos: {x: player.pos.x, y: player.pos.y}, matrix: player.matrix };
+        while (!collide(arena, ghost)) ghost.pos.y++;
+        ghost.pos.y--;
+        context.globalAlpha = 0.2;
+        drawMatrix(ghost.matrix, ghost.pos, context);
+        context.globalAlpha = 1.0;
+    }
+
+    function collide(arena, player) {
+        const [m, o] = [player.matrix, player.pos];
+        for (let y = 0; y < m.length; ++y) {
+            for (let x = 0; x < m[y].length; ++x) {
+                if (m[y][x] !== 0 && (arena[y + o.y] && arena[y + o.y][x + o.x]) !== 0) return true;
+            }
+        }
+        return false;
+    }
+
+    function arenaSweep() {
+        let rowCount = 0;
+        outer: for (let y = arena.length - 1; y > 0; --y) {
+            for (let x = 0; x < arena[y].length; ++x) if (arena[y][x] === 0) continue outer;
+            arena.splice(y, 1); arena.unshift(new Array(12).fill(0));
+            rowCount++; y++;
+        }
+        if (rowCount > 0) {
+            combo++; player.score += (rowCount * 10) * combo;
+            if (combo > 1) { const b = document.getElementById('combo-badge'); b.innerText = `x${combo} COMBO`; b.style.display = 'block'; }
+            if (options.vibration) window.navigator.vibrate(40);
+            if (!options.muted && customAudio.clear) new Audio(customAudio.clear).play();
+            updateScore();
+        } else { combo = 0; document.getElementById('combo-badge').style.display = 'none'; }
+    }
+
+    function playerDrop() {
+        player.pos.y++;
+        if (collide(arena, player)) {
+            player.pos.y--;
+            player.matrix.forEach((row, y) => { row.forEach((v, x) => { if (v !== 0) arena[y + player.pos.y][x + player.pos.x] = v; }); });
+            playerReset(); arenaSweep();
+        }
+        dropCounter = 0;
+    }
+
+    function playerReset() {
+        const p = 'ILJOTSZ';
+        player.matrix = nextPiece || createPiece(p[p.length * Math.random() | 0]);
+        nextPiece = createPiece(p[p.length * Math.random() | 0]);
+        player.pos.y = 0; player.pos.x = (arena[0].length / 2 | 0) - (player.matrix[0].length / 2 | 0);
+        if (collide(arena, player)) triggerGameOver();
+        drawNext();
+    }
+
+    function triggerGameOver() {
+        gameOver = true; localStorage.removeItem('tetrisSaveAI');
+        if(!options.muted && customAudio.over) new Audio(customAudio.over).play();
+        if(player.score > (localStorage.getItem('tetrisHS') || 0)) localStorage.setItem('tetrisHS', player.score);
+        document.getElementById('final-score-val').innerText = player.score;
+        document.getElementById('game-over-overlay').classList.remove('menu-hidden');
+        customAudio.music.pause();
+    }
+
+    function closeGameOver() { document.getElementById('game-over-overlay').classList.add('menu-hidden'); document.getElementById('main-menu').classList.remove('menu-hidden'); refreshMenu(); }
+    function hardDrop() { if(gameOver || paused) return; while(!collide(arena, player)) player.pos.y++; player.pos.y--; playerDrop(); }
+    function updateScore() { document.getElementById('score').innerText = player.score; }
+    function drawNext() { nextCtx.fillStyle = '#202028'; nextCtx.fillRect(0,0,4,4); if(nextPiece) drawMatrix(nextPiece, {x:0, y:0}, nextCtx); }
+    function toggleOption(k) { options[k] = !options[k]; document.getElementById(`${k}-toggle`).classList.toggle('on', options[k]); if(k === 'muted') customAudio.music.muted = options.muted; }
+    function loadAudio(e, t) { const u = URL.createObjectURL(e.target.files[0]); if(t === 'clear') customAudio.clear = u; if(t === 'over') customAudio.over = u; if(t === 'music') { customAudio.music.src = u; customAudio.music.loop = true; }}
+    function refreshMenu() { document.getElementById('hs-display').innerText = `TOP SCORE: ${localStorage.getItem('tetrisHS') || 0}`; document.getElementById('continue-btn').classList.toggle('menu-hidden', !localStorage.getItem('tetrisSaveAI')); }
+    function clearAllData() { if(confirm("Clear save and scores?")) { localStorage.clear(); location.reload(); } }
+    function pauseGame() { if(!gameOver) { paused = true; document.getElementById('pause-menu').classList.remove('menu-hidden'); customAudio.music.pause(); }}
+    function resumeGame() { paused = false; document.getElementById('pause-menu').classList.add('menu-hidden'); if(!options.muted && customAudio.music.src) customAudio.music.play(); lastTime = performance.now(); update(); }
+    function startNewGame() { localStorage.removeItem('tetrisSaveAI'); arena.forEach(r => r.fill(0)); player.score = 0; combo = 0; updateScore(); gameOver = false; playerReset(); document.getElementById('main-menu').classList.add('menu-hidden'); if(!options.muted && customAudio.music.src) customAudio.music.play(); update(); }
+    function openSettings() { document.getElementById('settings-menu').classList.remove('menu-hidden'); }
+    function closeSettings() { document.getElementById('settings-menu').classList.add('menu-hidden'); }
+
+    function update(time = 0) {
+        if (gameOver || paused) return;
+        const dt = time - lastTime; lastTime = time;
+        dropCounter += dt;
+        if (dropCounter > 800) playerDrop();
+        draw();
+        requestId = requestAnimationFrame(update);
+    }
+
+    let tsX, tsY;
+    canvas.addEventListener('touchstart', e => { tsX = e.touches[0].clientX; tsY = e.touches[0].clientY; });
+    canvas.addEventListener('touchend', e => {
+        if(paused || gameOver) return;
+        const dx = e.changedTouches[0].clientX - tsX, dy = e.changedTouches[0].clientY - tsY;
+        if (Math.abs(dx) > Math.abs(dy)) { player.pos.x += dx > 30 ? 1 : (dx < -30 ? -1 : 0); if(collide(arena, player)) player.pos.x -= dx > 30 ? 1 : -1; }
+        else if (dy < -30) { const m = player.matrix; for (let y = 0; y < m.length; ++y) for (let x = 0; x < y; ++x) [m[x][y], m[y][x]] = [m[y][x], m[x][y]]; m.forEach(row => row.reverse()); if(collide(arena, player)) { m.forEach(row => row.reverse()); for (let y = 0; y < m.length; ++y) for (let x = 0; x < y; ++x) [m[x][y], m[y][x]] = [m[y][x], m[x][y]]; }}
+    });
+
+    function resize() { const h = window.innerHeight * 0.6; canvas.style.height = h + 'px'; canvas.style.width = (h * (12/20)) + 'px'; context.setTransform(1,0,0,1,0,0); context.scale(20, 20); nextCtx.setTransform(1,0,0,1,0,0); nextCtx.scale(10, 10); }
+    window.addEventListener('resize', resize);
+    resize(); refreshMenu();
+    if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js')
+            .then(reg => console.log('Service Worker Registered'))
+            .catch(err => console.log('Registration Failed', err));
+    });
+}
+</script>
+</body>
+</html>
